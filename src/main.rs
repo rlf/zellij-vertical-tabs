@@ -466,6 +466,7 @@ struct State {
     permissions_granted: bool,
     is_selectable: bool,
     pending_events: Vec<Event>,
+    activity: BTreeMap<String, activity::Activity>,
 }
 
 register_plugin!(State);
@@ -613,6 +614,15 @@ impl ZellijPlugin for State {
             "toggle_selectable" => {
                 self.is_selectable = !self.is_selectable;
                 set_selectable(self.is_selectable);
+                false
+            }
+            "activity" => {
+                if let Some(payload) = pipe_message.payload.as_deref()
+                    && let Some((name, act)) = activity::parse_activity(payload)
+                {
+                    self.activity.insert(name, act);
+                    return true;
+                }
                 false
             }
             _ => false,
@@ -843,6 +853,9 @@ impl State {
 
         // Render visible tabs
         for i in start_index..end_index {
+            if lines.len() >= rows {
+                break;
+            }
             if let Some(tab) = self.tabs.get(i).cloned() {
                 let is_active = tab.active;
                 let format = if is_active {
@@ -853,6 +866,20 @@ impl State {
 
                 let styled = self.expand_tmux_format(format, &tab, i + self.style.start_index);
                 lines.push(self.build_line(&styled, cols, is_active));
+
+                let key = self
+                    .get_focused_pane_title(tab.position)
+                    .map(|t| norm_session_name(&t))
+                    .unwrap_or_else(|| norm_session_name(&tab.name));
+                if let Some(act) = self.activity.get(&key) {
+                    for arow in activity::render_activity(act, cols) {
+                        if lines.len() >= rows {
+                            break;
+                        }
+                        let astyled = parse_styled_string(&format!("#[fg=#6c7086]{}", arow));
+                        lines.push(self.build_line(&astyled, cols, false));
+                    }
+                }
             }
         }
 
@@ -961,6 +988,17 @@ fn calculate_visible_range(
         start_index,
         tab_count.saturating_sub(end_index),
     )
+}
+
+fn norm_session_name(s: &str) -> String {
+    let t = s.trim_start();
+    let mut chars = t.chars();
+    if let Some(first) = chars.clone().next()
+        && !first.is_alphanumeric()
+    {
+        return chars.by_ref().skip(1).collect::<String>().trim_start().to_string();
+    }
+    t.to_string()
 }
 
 fn truncate_string(s: &str, max_width: usize) -> String {

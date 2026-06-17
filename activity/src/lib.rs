@@ -111,11 +111,12 @@ pub fn render_activity(a: &Activity, cols: usize) -> Vec<String> {
         }
         return out;
     }
+    let visible: Vec<&Todo> = a.todos.iter().filter(|t| t.status != TodoStatus::Done).collect();
     let cap = 6usize;
-    for t in a.todos.iter().take(cap) {
+    for t in visible.iter().take(cap) {
         out.push(truncate(&format!("  {} {}", checkbox(t.status), t.text), cols));
     }
-    if a.todos.len() > cap {
+    if visible.len() > cap {
         out.push(truncate("  …", cols));
     }
     out
@@ -156,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn renders_todos_with_checkboxes_no_summary() {
+    fn renders_todos_with_checkboxes_dropping_done() {
         let act = Activity {
             subagents: vec![],
             todos: vec![
@@ -167,10 +168,18 @@ mod tests {
         };
         let rows = render_activity(&act, 40);
         assert_eq!(rows, vec![
-            "  ☑ scaffold".to_string(),
             "  ▣ run tests".to_string(),
             "  ☐ migrate".to_string(),
         ]);
+    }
+
+    #[test]
+    fn all_done_renders_nothing() {
+        let act = Activity {
+            subagents: vec![],
+            todos: vec![Todo { status: TodoStatus::Done, text: "x".into() }],
+        };
+        assert!(render_activity(&act, 40).is_empty());
     }
 
     #[test]

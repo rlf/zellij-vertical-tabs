@@ -12,6 +12,7 @@ pub enum TodoStatus {
 pub struct SubRow {
     pub icon: String,
     pub glyph: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +31,7 @@ pub struct Activity {
 struct RawSub {
     icon: Option<String>,
     glyph: Option<String>,
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +42,7 @@ struct RawTodo {
 
 #[derive(Deserialize)]
 struct RawState {
+    zsession: Option<String>,
     name: Option<String>,
     subagents: Option<std::collections::BTreeMap<String, RawSub>>,
     todos: Option<Vec<RawTodo>>,
@@ -54,17 +57,18 @@ fn status_from(s: &str) -> TodoStatus {
     }
 }
 
-fn status_glyph(s: TodoStatus) -> &'static str {
+fn checkbox(s: TodoStatus) -> &'static str {
     match s {
-        TodoStatus::Done => "✓",
-        TodoStatus::InProgress => "▶",
-        _ => "▸",
+        TodoStatus::Done => "☑",
+        TodoStatus::InProgress => "▣",
+        _ => "☐",
     }
 }
 
-pub fn parse_activity(payload: &str) -> Option<(String, Activity)> {
+pub fn parse_activity(payload: &str) -> Option<(String, String, Activity)> {
     let raw: RawState = serde_json::from_str(payload).ok()?;
     let name = raw.name?;
+    let zsession = raw.zsession.unwrap_or_default();
     let subagents = raw
         .subagents
         .unwrap_or_default()
@@ -72,6 +76,7 @@ pub fn parse_activity(payload: &str) -> Option<(String, Activity)> {
         .map(|s| SubRow {
             icon: s.icon.unwrap_or_else(|| "⊜".into()),
             glyph: s.glyph.unwrap_or_else(|| "⚙".into()),
+            title: s.title.unwrap_or_default(),
         })
         .collect();
     let todos = raw
@@ -83,7 +88,7 @@ pub fn parse_activity(payload: &str) -> Option<(String, Activity)> {
             text: t.text.unwrap_or_default(),
         })
         .collect();
-    Some((name, Activity { subagents, todos }))
+    Some((zsession, name, Activity { subagents, todos }))
 }
 
 fn truncate(s: &str, cols: usize) -> String {
@@ -97,27 +102,21 @@ pub fn render_activity(a: &Activity, cols: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if !a.subagents.is_empty() {
         for s in &a.subagents {
-            out.push(truncate(&format!("  {} {}", s.icon, s.glyph), cols));
+            let row = if s.title.is_empty() {
+                format!("  {} {}", s.icon, s.glyph)
+            } else {
+                format!("  {} {} {}", s.icon, s.glyph, s.title)
+            };
+            out.push(truncate(&row, cols));
         }
         return out;
     }
-    if !a.todos.is_empty() {
-        let total = a.todos.len();
-        let done = a.todos.iter().filter(|t| t.status == TodoStatus::Done).count();
-        let active = a
-            .todos
-            .iter()
-            .find(|t| t.status == TodoStatus::InProgress)
-            .map(|t| format!(" ▶ {}", t.text))
-            .unwrap_or_default();
-        out.push(truncate(&format!("  ▸ {}/{}{}", done, total, active), cols));
-        let cap = 4usize;
-        for t in a.todos.iter().take(cap - 1) {
-            out.push(truncate(&format!("  {} {}", status_glyph(t.status), t.text), cols));
-        }
-        if total > cap - 1 {
-            out.push(truncate("  …", cols));
-        }
+    let cap = 6usize;
+    for t in a.todos.iter().take(cap) {
+        out.push(truncate(&format!("  {} {}", checkbox(t.status), t.text), cols));
+    }
+    if a.todos.len() > cap {
+        out.push(truncate("  …", cols));
     }
     out
 }
@@ -127,51 +126,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_subagents() {
-        let payload = r#"{"name":"login-fix","subagents":{"a1":{"icon":"⌕","glyph":"◉","last_seen":1}},"todos":[]}"#;
-        let (name, act) = parse_activity(payload).unwrap();
+    fn parses_subagents_with_title() {
+        let payload = r#"{"zsession":"sessA","name":"login-fix","subagents":{"a1":{"icon":"⌕","glyph":"◉","title":"explore auth","last_seen":1}},"todos":[]}"#;
+        let (zsession, name, act) = parse_activity(payload).unwrap();
+        assert_eq!(zsession, "sessA");
         assert_eq!(name, "login-fix");
         assert_eq!(act.subagents.len(), 1);
         assert_eq!(act.subagents[0].icon, "⌕");
         assert_eq!(act.subagents[0].glyph, "◉");
+        assert_eq!(act.subagents[0].title, "explore auth");
     }
 
     #[test]
-    fn renders_subagent_rows_indented() {
+    fn renders_subagent_row_with_title() {
         let act = Activity {
-            subagents: vec![SubRow { icon: "⌕".into(), glyph: "◉".into() }],
+            subagents: vec![SubRow { icon: "⌕".into(), glyph: "◉".into(), title: "explore auth".into() }],
             todos: vec![],
         };
-        let rows = render_activity(&act, 24);
-        assert_eq!(rows, vec!["  ⌕ ◉".to_string()]);
+        assert_eq!(render_activity(&act, 30), vec!["  ⌕ ◉ explore auth".to_string()]);
     }
 
     #[test]
-    fn renders_todo_summary_then_rows_capped() {
+    fn renders_subagent_row_without_title() {
+        let act = Activity {
+            subagents: vec![SubRow { icon: "◆".into(), glyph: "⚡".into(), title: "".into() }],
+            todos: vec![],
+        };
+        assert_eq!(render_activity(&act, 30), vec!["  ◆ ⚡".to_string()]);
+    }
+
+    #[test]
+    fn renders_todos_with_checkboxes_no_summary() {
         let act = Activity {
             subagents: vec![],
             todos: vec![
                 Todo { status: TodoStatus::Done, text: "scaffold".into() },
                 Todo { status: TodoStatus::InProgress, text: "run tests".into() },
-                Todo { status: TodoStatus::Pending, text: "a".into() },
-                Todo { status: TodoStatus::Pending, text: "b".into() },
-                Todo { status: TodoStatus::Pending, text: "c".into() },
+                Todo { status: TodoStatus::Pending, text: "migrate".into() },
             ],
         };
         let rows = render_activity(&act, 40);
-        assert_eq!(rows[0], "  ▸ 1/5 ▶ run tests");
-        assert_eq!(rows.len(), 5);
-        assert_eq!(rows[4], "  …");
+        assert_eq!(rows, vec![
+            "  ☑ scaffold".to_string(),
+            "  ▣ run tests".to_string(),
+            "  ☐ migrate".to_string(),
+        ]);
+    }
+
+    #[test]
+    fn caps_todos_with_overflow() {
+        let todos: Vec<Todo> = (0..9)
+            .map(|i| Todo { status: TodoStatus::Pending, text: format!("t{}", i) })
+            .collect();
+        let act = Activity { subagents: vec![], todos };
+        let rows = render_activity(&act, 40);
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[6], "  …");
     }
 
     #[test]
     fn subagents_take_priority_over_todos() {
         let act = Activity {
-            subagents: vec![SubRow { icon: "◆".into(), glyph: "✎".into() }],
+            subagents: vec![SubRow { icon: "◆".into(), glyph: "✎".into(), title: "fix".into() }],
             todos: vec![Todo { status: TodoStatus::Pending, text: "x".into() }],
         };
-        let rows = render_activity(&act, 24);
-        assert_eq!(rows, vec!["  ◆ ✎".to_string()]);
+        assert_eq!(render_activity(&act, 24), vec!["  ◆ ✎ fix".to_string()]);
     }
 
     #[test]
@@ -180,15 +199,13 @@ mod tests {
             subagents: vec![],
             todos: vec![Todo { status: TodoStatus::Pending, text: "a-very-long-task-name-here".into() }],
         };
-        let rows = render_activity(&act, 10);
-        for r in &rows {
+        for r in &render_activity(&act, 10) {
             assert!(r.chars().count() <= 10, "row too wide: {:?}", r);
         }
     }
 
     #[test]
     fn empty_activity_renders_nothing() {
-        let act = Activity::default();
-        assert!(render_activity(&act, 30).is_empty());
+        assert!(render_activity(&Activity::default(), 30).is_empty());
     }
 }

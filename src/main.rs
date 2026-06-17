@@ -467,6 +467,7 @@ struct State {
     is_selectable: bool,
     pending_events: Vec<Event>,
     activity: BTreeMap<String, activity::Activity>,
+    own_session: String,
 }
 
 register_plugin!(State);
@@ -527,6 +528,7 @@ impl ZellijPlugin for State {
             EventType::ModeUpdate,
             EventType::Mouse,
             EventType::PermissionRequestResult,
+            EventType::SessionUpdate,
         ]);
     }
 
@@ -590,6 +592,14 @@ impl ZellijPlugin for State {
                 }
                 _ => {}
             },
+            Event::SessionUpdate(sessions, _) => {
+                if let Some(s) = sessions.iter().find(|s| s.is_current_session)
+                    && self.own_session != s.name
+                {
+                    self.own_session = s.name.clone();
+                    should_render = true;
+                }
+            }
             _ => {}
         }
         should_render
@@ -618,9 +628,9 @@ impl ZellijPlugin for State {
             }
             "activity" => {
                 if let Some(payload) = pipe_message.payload.as_deref()
-                    && let Some((name, act)) = activity::parse_activity(payload)
+                    && let Some((zsession, name, act)) = activity::parse_activity(payload)
                 {
-                    self.activity.insert(name, act);
+                    self.activity.insert(format!("{}\u{1}{}", zsession, name), act);
                     return true;
                 }
                 false
@@ -867,10 +877,11 @@ impl State {
                 let styled = self.expand_tmux_format(format, &tab, i + self.style.start_index);
                 lines.push(self.build_line(&styled, cols, is_active));
 
-                let key = self
+                let pane = self
                     .get_focused_pane_title(tab.position)
                     .map(|t| norm_session_name(&t))
                     .unwrap_or_else(|| norm_session_name(&tab.name));
+                let key = format!("{}\u{1}{}", self.own_session, pane);
                 if let Some(act) = self.activity.get(&key) {
                     for arow in activity::render_activity(act, cols) {
                         if lines.len() >= rows {

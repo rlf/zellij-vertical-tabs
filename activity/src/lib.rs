@@ -2,7 +2,6 @@ use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TodoStatus {
-    Unknown = 0,
     Pending,
     InProgress,
     Done,
@@ -53,7 +52,7 @@ fn status_from(s: &str) -> TodoStatus {
         "pending" => TodoStatus::Pending,
         "in_progress" => TodoStatus::InProgress,
         "done" => TodoStatus::Done,
-        _ => TodoStatus::Unknown,
+        _ => TodoStatus::Pending,
     }
 }
 
@@ -216,5 +215,14 @@ mod tests {
     #[test]
     fn empty_activity_renders_nothing() {
         assert!(render_activity(&Activity::default(), 30).is_empty());
+    }
+
+    #[test]
+    fn unknown_status_defaults_to_pending() {
+        let act = Activity {
+            subagents: vec![],
+            todos: vec![Todo { status: status_from("bogus"), text: "x".into() }],
+        };
+        assert_eq!(render_activity(&act, 20), vec!["  ☐ x".to_string()]);
     }
 }

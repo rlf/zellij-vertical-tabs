@@ -433,6 +433,7 @@ struct StyleConfig {
     border: String,
     max_name_length: usize,
     start_index: usize,
+    activity_format: String,
 }
 
 impl Default for StyleConfig {
@@ -449,6 +450,7 @@ impl Default for StyleConfig {
             padding_top: 0,
             border: String::new(),
             start_index: 1,
+            activity_format: "#[fg=dim]{activity}".to_string(),
         }
     }
 }
@@ -515,6 +517,9 @@ impl ZellijPlugin for State {
             && let Ok(n) = v.parse::<usize>()
         {
             self.style.start_index = n;
+        }
+        if let Some(v) = configuration.get("activity_format") {
+            self.style.activity_format = v.clone();
         }
 
         request_permission(&[
@@ -887,7 +892,8 @@ impl State {
                         if lines.len() >= rows {
                             break;
                         }
-                        let astyled = parse_styled_string(&format!("#[fg=#6c7086]{}", arow));
+                        let arendered = self.style.activity_format.replace("{activity}", &arow);
+                        let astyled = parse_styled_string(&arendered);
                         lines.push(self.build_line(&astyled, cols, false));
                     }
                 }
